@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+venv/
+.env
+.env.*
+
+# Data (ignore if large or private)
+data/
+
+# OS files
+.DS_Store
+
+# Logs
+*.log

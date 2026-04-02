@@ -1,0 +1,97 @@
+version: "3.9"
+
+services:
+
+  # ── Ollama (LLM runtime) ────────────────────────────────────────────────────
+  ollama:
+    image: ollama/ollama:latest
+    container_name: reasoning_ollama
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "11434:11434"
+    restart: unless-stopped
+    # GPU support (uncomment if you have an NVIDIA GPU + nvidia-container-toolkit)
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+
+  # ── Model pull (runs once, then exits) ─────────────────────────────────────
+  ollama-pull:
+    image: ollama/ollama:latest
+    container_name: reasoning_ollama_pull
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+    entrypoint: >
+      sh -c "ollama pull deepseek-r1:7b || ollama pull llama3.2:3b || ollama pull mistral:7b"
+    restart: "no"
+
+  # ── FastAPI backend ─────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: reasoning_backend
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+      - OLLAMA_MODEL=deepseek-r1:7b
+      - OLLAMA_FALLBACK_MODELS=llama3.2:3b,mistral:7b
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+      - CHROMA_PERSIST_DIR=/app/data/chroma
+      - MAX_REASONING_ITERATIONS=3
+      - BACKEND_URL=http://backend:8000
+    volumes:
+      - chroma_data:/app/data/chroma
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+    command: uvicorn backend.main:app --host 0.0.0.0 --port 8000
+
+  # ── Streamlit frontend ──────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: reasoning_frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      - BACKEND_URL=http://backend:8000
+    ports:
+      - "8501:8501"
+    restart: unless-stopped
+    command: >
+      streamlit run frontend/app.py
+        --server.port=8501
+        --server.address=0.0.0.0
+        --server.headless=true
+        --browser.gatherUsageStats=false
+
+
+volumes:
+  ollama_data:
+  chroma_data:
